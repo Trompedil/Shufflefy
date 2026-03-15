@@ -20,6 +20,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import axios from 'axios';
 import { SpotifyPlaylist, ShuffleProgress } from './types';
+import * as authService from './services/spotifyAuth';
 
 const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
 
@@ -45,12 +46,93 @@ export default function App() {
   });
 
   const checkAuth = useCallback(async () => {
-    try {
-      const res = await axios.get('/api/auth/check');
-      setIsAuthenticated(res.data.authenticated);
-    } catch (err) {
-      setIsAuthenticated(false);
+    // Check for code in URL (callback)
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("code");
+    const errorParam = params.get("error");
+
+    if (errorParam) {
+      console.error("Spotify Auth Error:", errorParam);
+      if (window.opener) {
+        window.opener.postMessage({ type: 'SPOTIFY_AUTH_ERROR', error: errorParam }, window.location.origin);
+        window.close();
+      } else {
+        setError(`Spotify error: ${errorParam}`);
+      }
+      return;
     }
+
+    if (code) {
+      console.log("Auth code detected in URL:", code);
+      // If we are in a popup, send the code to the opener and close
+      if (window.opener) {
+        console.log("Sending code to opener...");
+        window.opener.postMessage({ type: 'SPOTIFY_AUTH_CODE', code }, window.location.origin);
+        // Small delay to ensure message is sent before closing
+        setTimeout(() => window.close(), 100);
+        return;
+      }
+
+      try {
+        setIsLoading(true);
+        console.log("Exchanging code for token...");
+        await authService.getAccessToken(code);
+        console.log("Token exchange successful!");
+        // Clean up URL
+        window.history.replaceState({}, document.title, window.location.pathname);
+        setIsAuthenticated(true);
+        setError(null);
+      } catch (err: any) {
+        console.error("Auth exchange error:", err);
+        setError(`Login failed: ${err.message || "Unknown error"}. Please try again.`);
+        setIsAuthenticated(false);
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    const token = await authService.getValidAccessToken();
+    setIsAuthenticated(!!token);
+  }, []);
+
+  useEffect(() => {
+    const handleMessage = async (event: MessageEvent) => {
+      console.log("Received message from origin:", event.origin);
+      
+      // Security check: only accept messages from our own origin
+      // We use a more flexible check to handle potential trailing slashes or minor variations
+      const currentOrigin = window.location.origin.replace(/\/$/, '');
+      const eventOrigin = event.origin.replace(/\/$/, '');
+      
+      if (eventOrigin !== currentOrigin) {
+        console.warn("Origin mismatch:", eventOrigin, "vs", currentOrigin);
+        return;
+      }
+
+      if (event.data?.type === 'SPOTIFY_AUTH_CODE') {
+        const { code } = event.data;
+        console.log("Received auth code from popup");
+        try {
+          setIsLoading(true);
+          await authService.getAccessToken(code);
+          setIsAuthenticated(true);
+          setError(null);
+          setSuccess(false); // Reset success state
+        } catch (err) {
+          console.error("Auth error from popup", err);
+          setError("Failed to complete authentication from popup.");
+        } finally {
+          setIsLoading(false);
+        }
+      } else if (event.data?.type === 'SPOTIFY_AUTH_ERROR') {
+        console.error("Received auth error from popup:", event.data.error);
+        setError(`Spotify authentication failed: ${event.data.error}`);
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
   }, []);
 
   useEffect(() => {
@@ -66,7 +148,9 @@ export default function App() {
   const fetchPlaylists = async () => {
     setIsLoading(true);
     try {
-      const token = getCookie('spotify_access_token');
+      const token = await authService.getValidAccessToken();
+      if (!token) throw new Error("No token");
+
       const res = await axios.get(`${SPOTIFY_API_BASE}/me/playlists?limit=50`, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -74,6 +158,7 @@ export default function App() {
     } catch (err) {
       console.error('Failed to fetch playlists', err);
       setError('Failed to load playlists. Please try logging in again.');
+      setIsAuthenticated(false);
     } finally {
       setIsLoading(false);
     }
@@ -81,23 +166,18 @@ export default function App() {
 
   const handleLogin = async () => {
     try {
-      const res = await axios.get('/api/auth/url');
-      const authWindow = window.open(res.data.url, 'spotify_oauth', 'width=600,height=800');
+      // Use direct redirect for PWA (standalone) or mobile devices to avoid popup issues
+      const isStandalone = window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone;
+      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
       
-      const handleMessage = (event: MessageEvent) => {
-        if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
-          setIsAuthenticated(true);
-          window.removeEventListener('message', handleMessage);
-        }
-      };
-      window.addEventListener('message', handleMessage);
+      await authService.redirectToAuthCodeFlow(isStandalone || isMobile);
     } catch (err) {
       setError('Could not initiate login. Please try again.');
     }
   };
 
   const handleLogout = async () => {
-    await axios.get('/api/auth/logout');
+    authService.clearTokens();
     setIsAuthenticated(false);
     setPlaylists([]);
     setSelectedPlaylists(new Set());
@@ -123,9 +203,13 @@ export default function App() {
     setIsLoading(true);
     setSuccess(false);
     setError(null);
-    const token = getCookie('spotify_access_token');
 
     try {
+      let token = await authService.getValidAccessToken();
+      if (!token) {
+        throw new Error("Your session has expired. Please log in again.");
+      }
+
       for (const playlistId of Array.from(selectedPlaylists)) {
         const playlist = playlists.find(p => p.id === playlistId);
         if (!playlist) continue;
@@ -141,6 +225,10 @@ export default function App() {
         let allTracks: string[] = [];
         let offset = 0;
         while (offset < playlist.tracks.total) {
+          // Re-verify token before each batch to handle long shuffles
+          token = await authService.getValidAccessToken();
+          if (!token) throw new Error("Session expired during shuffle.");
+
           const res = await axios.get(`${SPOTIFY_API_BASE}/playlists/${playlistId}/tracks?offset=${offset}&limit=100`, {
             headers: { Authorization: `Bearer ${token}` }
           });
@@ -164,11 +252,10 @@ export default function App() {
         // 3. Update playlist
         setShuffleProgress(prev => prev ? { ...prev, status: 'updating' } : null);
         
-        // Spotify PUT /tracks replaces all tracks (max 100 at a time for some endpoints, but PUT replaces entire list up to 100)
-        // Actually, PUT /playlists/{id}/tracks replaces all items. Max 100 per request.
-        // If > 100, we need to replace first 100, then add the rest.
-        
-        // First 100
+        // Spotify PUT /tracks replaces all tracks (max 100 at a time)
+        token = await authService.getValidAccessToken();
+        if (!token) throw new Error("Session expired during update.");
+
         await axios.put(`${SPOTIFY_API_BASE}/playlists/${playlistId}/tracks`, {
           uris: allTracks.slice(0, 100)
         }, {
@@ -177,6 +264,9 @@ export default function App() {
 
         // Remaining
         for (let i = 100; i < allTracks.length; i += 100) {
+          token = await authService.getValidAccessToken();
+          if (!token) throw new Error("Session expired during track addition.");
+
           await axios.post(`${SPOTIFY_API_BASE}/playlists/${playlistId}/tracks`, {
             uris: allTracks.slice(i, i + 100)
           }, {
@@ -187,18 +277,17 @@ export default function App() {
       setSuccess(true);
     } catch (err: any) {
       console.error('Shuffle error', err);
-      setError(err.response?.data?.error?.message || 'An error occurred during shuffling.');
+      if (err.response?.status === 401) {
+        setError('Spotify session expired. Please log out and log in again.');
+        setIsAuthenticated(false);
+      } else {
+        setError(err.response?.data?.error?.message || err.message || 'An error occurred during shuffling.');
+      }
     } finally {
       setIsLoading(false);
       setShuffleProgress(null);
     }
   };
-
-  function getCookie(name: string) {
-    const value = `; ${document.cookie}`;
-    const parts = value.split(`; ${name}=`);
-    if (parts.length === 2) return parts.pop()?.split(';').shift();
-  }
 
   if (isAuthenticated === null) {
     return (

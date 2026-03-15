@@ -1,20 +1,57 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Shufflefy - True Random Spotify Shuffler
 
-# Run and deploy your AI Studio app
+Shufflefy is a powerful, serverless Spotify playlist shuffler that uses a true randomizer algorithm (Fisher-Yates) to reorder your tracks. Unlike Spotify's built-in shuffle, which often favors certain tracks, Shufflefy ensures every song has an equal chance of being played.
 
-This contains everything you need to run your app locally.
+## 🚀 Features
 
-View your app in AI Studio: https://ai.studio/apps/7a50b825-d13c-4e83-a979-614a366764ce
+- **True Random Shuffle**: Uses the Fisher-Yates algorithm for unbiased randomization.
+- **Serverless Architecture**: Runs entirely in your browser. No backend server required.
+- **Secure Authentication**: Uses Spotify's PKCE (Proof Key for Code Exchange) flow for secure, client-side login.
+- **Bulk Shuffle**: Select multiple playlists and shuffle them all at once.
+- **Progress Tracking**: Real-time feedback as tracks are fetched, shuffled, and updated.
+- **Sorting & Filtering**: Easily find and select playlists by name or track count.
 
-## Run Locally
+## 🛠️ Setup Instructions
 
-**Prerequisites:**  Node.js
+To use Shufflefy with your own Spotify account, follow these steps:
 
+### 1. Spotify Developer Setup
+1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
+2. Create a new App.
+3. In the App settings, add your **App URL** to the **Redirect URIs** list.
+   - Example: `https://your-app-name.run.app`
+   - *Note: If running locally, use `http://localhost:3000`.*
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+### 2. Environment Variables
+Set the following environment variable in your hosting environment (e.g., AI Studio Secrets or a `.env` file):
+
+- `VITE_SPOTIFY_CLIENT_ID`: Your Spotify App's Client ID.
+
+### 3. Local Development
+If you want to run the project locally:
+```bash
+npm install
+npm run dev
+```
+
+## 📱 Mobile Use (APK)
+
+Because Shufflefy is serverless, it is perfectly suited to be bundled as a mobile app using tools like **Capacitor**.
+
+1. Install Capacitor: `npm install @capacitor/core @capacitor/cli`
+2. Initialize: `npx cap init`
+3. Build the web app: `npm run build`
+4. Add Android: `npx cap add android`
+5. Open in Android Studio: `npx cap open android`
+
+*Note: You will need to add your custom Android scheme (e.g., `com.shufflefy.app://callback`) to the Spotify Redirect URIs.*
+
+## 🔒 Security & Privacy
+
+- **No Data Collection**: Shufflefy does not store your Spotify data. All processing happens locally in your browser.
+- **Secure Tokens**: Authentication tokens are stored in your browser's `localStorage` and never sent to any server other than Spotify's.
+- **Open Source**: The code is transparent and runs entirely on the client side.
+
+## 📄 License
+
+MIT
