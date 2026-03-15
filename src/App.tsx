@@ -15,12 +15,14 @@ import {
   CheckSquare,
   ArrowUpDown,
   SortAsc,
-  SortDesc
+  SortDesc,
+  Download
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import axios from 'axios';
 import { SpotifyPlaylist, ShuffleProgress } from './types';
 import * as authService from './services/spotifyAuth';
+import * as exportService from './services/exportService';
 
 const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
 
@@ -31,6 +33,7 @@ export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [shuffleProgress, setShuffleProgress] = useState<ShuffleProgress | null>(null);
+  const [exportProgress, setExportProgress] = useState<exportService.ExportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [sortBy, setSortBy] = useState<'name' | 'count'>('name');
@@ -184,6 +187,32 @@ export default function App() {
     setIsMenuOpen(false);
   };
 
+  const handleExport = async () => {
+    if (selectedPlaylists.size === 0) {
+      setError("Please select at least one playlist to export.");
+      return;
+    }
+
+    setIsLoading(true);
+    setSuccess(false);
+    setError(null);
+    setIsMenuOpen(false);
+
+    try {
+      const selected = playlists.filter(p => selectedPlaylists.has(p.id));
+      await exportService.exportPlaylists(selected, (progress) => {
+        setExportProgress(progress);
+      });
+      setSuccess(true);
+    } catch (err: any) {
+      console.error('Export error', err);
+      setError(err.message || 'An error occurred during export.');
+    } finally {
+      setIsLoading(false);
+      setExportProgress(null);
+    }
+  };
+
   const togglePlaylist = (id: string) => {
     const next = new Set(selectedPlaylists);
     if (next.has(id)) next.delete(id);
@@ -335,6 +364,18 @@ export default function App() {
             </div>
             <nav className="flex flex-col gap-6">
               <button 
+                onClick={handleExport}
+                disabled={selectedPlaylists.size === 0 || isLoading}
+                className={`flex items-center gap-4 text-2xl font-semibold transition-colors ${
+                  selectedPlaylists.size > 0 && !isLoading 
+                    ? 'text-white hover:text-spotify-green' 
+                    : 'text-gray-600 cursor-not-allowed'
+                }`}
+              >
+                <Download className="w-8 h-8" />
+                Export ({selectedPlaylists.size})
+              </button>
+              <button 
                 onClick={handleLogout}
                 className="flex items-center gap-4 text-2xl font-semibold text-red-500 hover:text-red-400 transition-colors"
               >
@@ -466,6 +507,25 @@ export default function App() {
                   </div>
                   <p className="text-[10px] text-gray-500 uppercase tracking-tighter text-center">
                     {shuffleProgress.current} / {shuffleProgress.total} tracks processed
+                  </p>
+                </div>
+              )}
+
+              {exportProgress && (
+                <div className="bg-spotify-light p-4 rounded-2xl space-y-3">
+                  <div className="flex justify-between text-sm font-medium">
+                    <span className="truncate max-w-[200px]">{exportProgress.playlistName}</span>
+                    <span className="text-blue-400 capitalize">{exportProgress.status}...</span>
+                  </div>
+                  <div className="h-2 bg-spotify-black rounded-full overflow-hidden">
+                    <motion.div 
+                      className="h-full bg-blue-400"
+                      initial={{ width: 0 }}
+                      animate={{ width: `${(exportProgress.current / exportProgress.total) * 100}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] text-gray-500 uppercase tracking-tighter text-center">
+                    {exportProgress.current} / {exportProgress.total} tracks exported
                   </p>
                 </div>
               )}
