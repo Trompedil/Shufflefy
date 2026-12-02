@@ -19,12 +19,15 @@ import {
   Download
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import axios from 'axios';
-import { SpotifyPlaylist, ShuffleProgress } from './types';
+import { SpotifyPlaylist, ShuffleProgress, getTrackCount } from './types';
 import * as authService from './services/spotifyAuth';
 import * as exportService from './services/exportService';
+import * as spotifyApi from './services/spotifyApi';
+import * as shuffleService from './services/shuffleService';
 
-const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
+function describeError(err: any, fallback: string): string {
+  return err?.response?.data?.error?.message || err?.message || fallback;
+}
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
@@ -35,7 +38,12 @@ export default function App() {
   const [shuffleProgress, setShuffleProgress] = useState<ShuffleProgress | null>(null);
   const [exportProgress, setExportProgress] = useState<exportService.ExportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
+  const [hiddenPlaylistCount, setHiddenPlaylistCount] = useState(0);
+  const [pendingShuffle, setPendingShuffle] = useState<shuffleService.PendingShuffle | null>(
+    () => shuffleService.getPendingShuffle()
+  );
   const [sortBy, setSortBy] = useState<'name' | 'count'>('name');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
@@ -44,9 +52,15 @@ export default function App() {
     if (sortBy === 'name') {
       return a.name.localeCompare(b.name) * modifier;
     } else {
-      return (a.tracks.total - b.tracks.total) * modifier;
+      return (getTrackCount(a) - getTrackCount(b)) * modifier;
     }
   });
+
+  const resetMessages = () => {
+    setError(null);
+    setSuccessMessage(null);
+    setNotices([]);
+  };
 
   const checkAuth = useCallback(async () => {
     // Check for code in URL (callback)
@@ -120,8 +134,7 @@ export default function App() {
           setIsLoading(true);
           await authService.getAccessToken(code);
           setIsAuthenticated(true);
-          setError(null);
-          setSuccess(false); // Reset success state
+          resetMessages();
         } catch (err) {
           console.error("Auth error from popup", err);
           setError("Failed to complete authentication from popup.");
@@ -151,13 +164,15 @@ export default function App() {
   const fetchPlaylists = async () => {
     setIsLoading(true);
     try {
-      const token = await authService.getValidAccessToken();
-      if (!token) throw new Error("No token");
-
-      const res = await axios.get(`${SPOTIFY_API_BASE}/me/playlists?limit=50`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setPlaylists(res.data.items);
+      const [userId, all] = await Promise.all([
+        spotifyApi.getCurrentUserId(),
+        spotifyApi.getMyPlaylists()
+      ]);
+      // Since February 2026 Spotify only returns playlist contents for
+      // playlists the user owns or collaborates on; hide the rest.
+      const editable = all.filter(p => p && (p.owner?.id === userId || p.collaborative));
+      setPlaylists(editable);
+      setHiddenPlaylistCount(all.length - editable.length);
     } catch (err) {
       console.error('Failed to fetch playlists', err);
       setError('Failed to load playlists. Please try logging in again.');
@@ -194,8 +209,7 @@ export default function App() {
     }
 
     setIsLoading(true);
-    setSuccess(false);
-    setError(null);
+    resetMessages();
     setIsMenuOpen(false);
 
     try {
@@ -203,10 +217,10 @@ export default function App() {
       await exportService.exportPlaylists(selected, (progress) => {
         setExportProgress(progress);
       });
-      setSuccess(true);
+      setSuccessMessage(`Export complete! ${selected.length} playlist${selected.length === 1 ? '' : 's'} saved.`);
     } catch (err: any) {
       console.error('Export error', err);
-      setError(err.message || 'An error occurred during export.');
+      setError(describeError(err, 'An error occurred during export.'));
     } finally {
       setIsLoading(false);
       setExportProgress(null);
@@ -228,94 +242,78 @@ export default function App() {
     setSelectedPlaylists(new Set());
   };
 
+  const handleShuffleError = (err: any, fallback: string) => {
+    console.error('Shuffle error', err);
+    // A recovery record may have been written; show the resume banner.
+    setPendingShuffle(shuffleService.getPendingShuffle());
+    if (err?.response?.status === 401) {
+      setError('Spotify session expired. Please log in again. An interrupted shuffle can be resumed afterwards.');
+      setIsAuthenticated(false);
+    } else {
+      setError(describeError(err, fallback));
+    }
+  };
+
   const shufflePlaylists = async () => {
+    if (shuffleService.getPendingShuffle()) {
+      setError('Please resume or discard the interrupted shuffle first.');
+      return;
+    }
+
     setIsLoading(true);
-    setSuccess(false);
-    setError(null);
+    resetMessages();
+
+    const skipped: string[] = [];
+    let shuffledCount = 0;
+    let removedUnavailable = 0;
 
     try {
-      let token = await authService.getValidAccessToken();
-      if (!token) {
-        throw new Error("Your session has expired. Please log in again.");
-      }
-
       for (const playlistId of Array.from(selectedPlaylists)) {
         const playlist = playlists.find(p => p.id === playlistId);
         if (!playlist) continue;
 
-        setShuffleProgress({
-          playlistName: playlist.name,
-          current: 0,
-          total: playlist.tracks.total,
-          status: 'fetching'
-        });
-
-        // 1. Fetch all tracks
-        let allTracks: string[] = [];
-        let offset = 0;
-        while (offset < playlist.tracks.total) {
-          // Re-verify token before each batch to handle long shuffles
-          token = await authService.getValidAccessToken();
-          if (!token) throw new Error("Session expired during shuffle.");
-
-          const res = await axios.get(`${SPOTIFY_API_BASE}/playlists/${playlistId}/tracks?offset=${offset}&limit=100`, {
-            headers: { Authorization: `Bearer ${token}` }
-          });
-          allTracks = [
-            ...allTracks, 
-            ...res.data.items
-              .filter((item: any) => item.track && item.track.uri)
-              .map((item: any) => item.track.uri)
-          ];
-          offset += 100;
-          setShuffleProgress(prev => prev ? { ...prev, current: Math.min(offset, playlist.tracks.total) } : null);
-        }
-
-        // 2. Shuffle locally (Fisher-Yates)
-        setShuffleProgress(prev => prev ? { ...prev, status: 'shuffling' } : null);
-        for (let i = allTracks.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [allTracks[i], allTracks[j]] = [allTracks[j], allTracks[i]];
-        }
-
-        // 3. Update playlist
-        setShuffleProgress(prev => prev ? { ...prev, status: 'updating' } : null);
-        
-        // Spotify PUT /tracks replaces all tracks (max 100 at a time)
-        token = await authService.getValidAccessToken();
-        if (!token) throw new Error("Session expired during update.");
-
-        await axios.put(`${SPOTIFY_API_BASE}/playlists/${playlistId}/tracks`, {
-          uris: allTracks.slice(0, 100)
-        }, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-
-        // Remaining
-        for (let i = 100; i < allTracks.length; i += 100) {
-          token = await authService.getValidAccessToken();
-          if (!token) throw new Error("Session expired during track addition.");
-
-          await axios.post(`${SPOTIFY_API_BASE}/playlists/${playlistId}/tracks`, {
-            uris: allTracks.slice(i, i + 100)
-          }, {
-            headers: { Authorization: `Bearer ${token}` }
-          });
+        const result = await shuffleService.shufflePlaylist(playlist, setShuffleProgress);
+        if (result.status === 'skipped') {
+          skipped.push(result.reason);
+        } else {
+          shuffledCount++;
+          removedUnavailable += result.removedUnavailable;
         }
       }
-      setSuccess(true);
+
+      if (shuffledCount > 0) {
+        setSuccessMessage(`${shuffledCount} playlist${shuffledCount === 1 ? '' : 's'} shuffled successfully!`);
+      }
+      if (removedUnavailable > 0) {
+        skipped.push(`${removedUnavailable} unavailable track${removedUnavailable === 1 ? ' was' : 's were'} removed.`);
+      }
     } catch (err: any) {
-      console.error('Shuffle error', err);
-      if (err.response?.status === 401) {
-        setError('Spotify session expired. Please log out and log in again.');
-        setIsAuthenticated(false);
-      } else {
-        setError(err.response?.data?.error?.message || err.message || 'An error occurred during shuffling.');
-      }
+      handleShuffleError(err, 'An error occurred during shuffling.');
+    } finally {
+      setNotices(skipped);
+      setIsLoading(false);
+      setShuffleProgress(null);
+    }
+  };
+
+  const resumeShuffle = async () => {
+    setIsLoading(true);
+    resetMessages();
+    try {
+      await shuffleService.resumePendingShuffle(setShuffleProgress);
+      setPendingShuffle(null);
+      setSuccessMessage('Interrupted shuffle completed!');
+    } catch (err: any) {
+      handleShuffleError(err, 'Could not resume the shuffle.');
     } finally {
       setIsLoading(false);
       setShuffleProgress(null);
     }
+  };
+
+  const discardPendingShuffle = () => {
+    shuffleService.clearPendingShuffle();
+    setPendingShuffle(null);
   };
 
   if (isAuthenticated === null) {
@@ -423,6 +421,33 @@ export default function App() {
           </div>
         ) : (
           <div className="flex-1 flex flex-col overflow-hidden">
+            {pendingShuffle && !isLoading && (
+              <div className="bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 p-4 rounded-xl mb-4 space-y-3">
+                <div className="flex items-start gap-3 text-sm">
+                  <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                  <span>
+                    The shuffle of <strong>{pendingShuffle.name}</strong> was interrupted
+                    ({pendingShuffle.nextIndex} / {pendingShuffle.uris.length} tracks written).
+                    A complete copy is saved on this device.
+                  </span>
+                </div>
+                <div className="flex gap-3">
+                  <button
+                    onClick={resumeShuffle}
+                    className="flex-1 bg-yellow-400 text-black font-bold py-2 rounded-full text-sm"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    onClick={discardPendingShuffle}
+                    className="flex-1 border border-yellow-400/40 font-bold py-2 rounded-full text-sm"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-between mb-2">
               <h2 className="text-2xl font-bold">Your Playlists</h2>
               <div className="flex gap-3">
@@ -482,13 +507,19 @@ export default function App() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <h3 className="font-bold truncate">{playlist.name}</h3>
-                    <p className="text-sm text-gray-400 truncate">{playlist.tracks.total} tracks</p>
+                    <p className="text-sm text-gray-400 truncate">{getTrackCount(playlist)} tracks</p>
                   </div>
                   <div className="text-spotify-green">
                     {selectedPlaylists.has(playlist.id) ? <CheckSquare className="w-6 h-6" /> : <Square className="w-6 h-6 text-gray-600" />}
                   </div>
                 </motion.div>
               ))}
+              {hiddenPlaylistCount > 0 && (
+                <p className="text-xs text-gray-500 text-center pt-2 pb-1">
+                  {hiddenPlaylistCount} followed playlist{hiddenPlaylistCount === 1 ? ' is' : 's are'} hidden.
+                  Spotify only allows access to playlists you own or collaborate on.
+                </p>
+              )}
             </div>
 
             <div className="pt-6 space-y-4">
@@ -502,7 +533,7 @@ export default function App() {
                     <motion.div 
                       className="h-full bg-spotify-green"
                       initial={{ width: 0 }}
-                      animate={{ width: `${(shuffleProgress.current / shuffleProgress.total) * 100}%` }}
+                      animate={{ width: `${shuffleProgress.total ? (shuffleProgress.current / shuffleProgress.total) * 100 : 0}%` }}
                     />
                   </div>
                   <p className="text-[10px] text-gray-500 uppercase tracking-tighter text-center">
@@ -521,7 +552,7 @@ export default function App() {
                     <motion.div 
                       className="h-full bg-blue-400"
                       initial={{ width: 0 }}
-                      animate={{ width: `${(exportProgress.current / exportProgress.total) * 100}%` }}
+                      animate={{ width: `${exportProgress.total ? (exportProgress.current / exportProgress.total) * 100 : 0}%` }}
                     />
                   </div>
                   <p className="text-[10px] text-gray-500 uppercase tracking-tighter text-center">
@@ -530,15 +561,24 @@ export default function App() {
                 </div>
               )}
 
-              {success && (
-                <motion.div 
+              {successMessage && (
+                <motion.div
                   initial={{ y: 20, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
                   className="bg-spotify-green/10 border border-spotify-green/20 text-spotify-green p-4 rounded-xl flex items-center gap-3"
                 >
                   <CheckCircle2 className="w-6 h-6" />
-                  <span className="font-bold">Playlists shuffled successfully!</span>
+                  <span className="font-bold">{successMessage}</span>
                 </motion.div>
+              )}
+
+              {notices.length > 0 && (
+                <div className="bg-yellow-500/10 border border-yellow-500/20 text-yellow-400 p-4 rounded-xl flex items-start gap-3">
+                  <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                  <ul className="text-sm space-y-1">
+                    {notices.map((notice, i) => <li key={i}>{notice}</li>)}
+                  </ul>
+                </div>
               )}
 
               {error && (
@@ -553,10 +593,10 @@ export default function App() {
               )}
 
               <button
-                disabled={selectedPlaylists.size === 0 || isLoading}
+                disabled={selectedPlaylists.size === 0 || isLoading || !!pendingShuffle}
                 onClick={shufflePlaylists}
                 className={`w-full py-4 rounded-full font-bold text-lg transition-all flex items-center justify-center gap-3 shadow-xl ${
-                  selectedPlaylists.size > 0 && !isLoading
+                  selectedPlaylists.size > 0 && !isLoading && !pendingShuffle
                     ? 'bg-spotify-green text-black hover:scale-105 active:scale-95'
                     : 'bg-gray-800 text-gray-500 cursor-not-allowed'
                 }`}

@@ -20,12 +20,18 @@ To use Shufflefy with your own Spotify account, follow these steps:
 2. Create a new App.
 3. In the App settings, add your **App URL** to the **Redirect URIs** list.
    - Example: `https://your-app-name.run.app`
-   - *Note: If running locally, use `http://localhost:3000`.*
+   - *Note: If running locally, use `http://127.0.0.1:3000` and open the app at exactly that address. Spotify no longer accepts `localhost` as a redirect URI.*
 
 ### 2. Environment Variables
-Set the following environment variable in your hosting environment (e.g., AI Studio Secrets or a `.env` file):
+The `.env` file is **not part of the repository** (it is excluded via `.gitignore`). After cloning, create it manually in the project root and add your Client ID:
 
-- `VITE_SPOTIFY_CLIENT_ID`: Your Spotify App's Client ID.
+```env
+VITE_SPOTIFY_CLIENT_ID=your_spotify_client_id
+```
+
+- `VITE_SPOTIFY_CLIENT_ID`: Your Spotify App's Client ID (Spotify Developer Dashboard → your app → Settings). With the PKCE flow this ID is not a secret; no Client Secret is needed.
+- Restart `npm run dev` after creating or changing `.env` — Vite only reads it on startup.
+- `.env.example` can be used as a template.
 
 ### 3. Local Development
 If you want to run the project locally:

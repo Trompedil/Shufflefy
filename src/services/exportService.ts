@@ -1,10 +1,7 @@
-import axios from 'axios';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
-import { SpotifyPlaylist } from '../types';
-import * as authService from './spotifyAuth';
-
-const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
+import { SpotifyPlaylist, getTrackCount } from '../types';
+import { fetchAllPlaylistEntries } from './spotifyApi';
 
 export interface ExportProgress {
   playlistName: string;
@@ -18,52 +15,36 @@ export async function exportPlaylists(
   onProgress: (progress: ExportProgress) => void
 ) {
   const zip = new JSZip();
-  const token = await authService.getValidAccessToken();
-  if (!token) throw new Error("Session expired. Please log in again.");
 
   for (const playlist of playlists) {
     onProgress({
       playlistName: playlist.name,
       current: 0,
-      total: playlist.tracks.total,
+      total: getTrackCount(playlist),
       status: 'fetching'
     });
 
+    const { entries } = await fetchAllPlaylistEntries(playlist.id, (loaded, total) =>
+      onProgress({ playlistName: playlist.name, current: loaded, total, status: 'fetching' })
+    );
+
     const tracks = [];
-    let offset = 0;
-    
-    while (offset < playlist.tracks.total) {
-      const currentToken = await authService.getValidAccessToken();
-      if (!currentToken) throw new Error("Session expired during export.");
+    for (const entry of entries) {
+      // `item` (formerly `track`) is null for deleted/unavailable entries
+      const track = entry.item;
+      if (!track) continue;
 
-      const res = await axios.get(`${SPOTIFY_API_BASE}/playlists/${playlist.id}/tracks?offset=${offset}&limit=100`, {
-        headers: { Authorization: `Bearer ${currentToken}` }
-      });
-
-      for (const item of res.data.items) {
-        if (!item.track) continue;
-        
-        const track = item.track;
-        tracks.push({
-          name: track.name,
-          artist: track.artists.map((a: any) => a.name).join(', '),
-          album: track.album.name,
-          release_date: track.album.release_date,
-          isrc: track.external_ids?.isrc || null,
-          duration_ms: track.duration_ms,
-          track_number: track.track_number,
-          disc_number: track.disc_number,
-          spotify_uri: track.uri,
-          added_at: item.added_at
-        });
-      }
-
-      offset += 100;
-      onProgress({
-        playlistName: playlist.name,
-        current: Math.min(offset, playlist.tracks.total),
-        total: playlist.tracks.total,
-        status: 'fetching'
+      tracks.push({
+        name: track.name,
+        artist: track.artists?.map((a: any) => a.name).join(', ') ?? null,
+        album: track.album?.name ?? null,
+        release_date: track.album?.release_date ?? null,
+        isrc: track.external_ids?.isrc || null,
+        duration_ms: track.duration_ms,
+        track_number: track.track_number,
+        disc_number: track.disc_number,
+        spotify_uri: track.uri,
+        added_at: entry.added_at
       });
     }
 
@@ -80,7 +61,7 @@ export async function exportPlaylists(
   });
 
   const content = await zip.generateAsync({ type: 'blob' });
-  
+
   onProgress({
     playlistName: 'Downloading',
     current: playlists.length,
