@@ -4,8 +4,11 @@
 
 const CLIENT_ID = import.meta.env.VITE_SPOTIFY_CLIENT_ID;
 
-// Always use the current origin for maximum compatibility with dynamic AI Studio URLs
-const REDIRECT_URI = window.location.origin;
+// Origin plus the Vite base path: https://trompedil.github.io/Shufflefy/ on GitHub Pages,
+// http://127.0.0.1:3000 locally (no trailing slash, must match the Spotify Dashboard exactly)
+const REDIRECT_URI = import.meta.env.BASE_URL === '/'
+  ? window.location.origin
+  : window.location.origin + import.meta.env.BASE_URL;
 
 const SCOPE = [
   "playlist-read-private",

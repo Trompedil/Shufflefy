@@ -12,12 +12,18 @@ Shufflefy is a **serverless, client-side-only React SPA & PWA** for shuffling Sp
 - **HTTP Client:** `axios` (^1.13.6) for Spotify Web API requests; native `fetch` for OAuth token exchange/refresh
 - **Export & Zip:** `jszip` (^3.10.1) + `file-saver` (^2.0.5)
 - **PWA:** Static `public/manifest.json` + `public/sw.js` (registered in `index.html`)
-- **Note on unused deps:** `@google/genai` (^1.29.0) and `GEMINI_API_KEY` define in `vite.config.ts` are leftovers from the initial starter template and are not used by the app.
+- **Note on unused deps:** `@google/genai` (^1.29.0) is a leftover from the initial starter template and is not used by the app.
+
+## Deployment (GitHub Pages)
+- Live at `https://trompedil.github.io/Shufflefy/`; `.github/workflows/deploy.yml` runs lint + build and deploys on every push to `main`.
+- `vite.config.ts` sets `base: '/Shufflefy/'` for `build` and `preview` (dev stays at `/`). Reference public files relative (`./…` in `index.html`/`manifest.json`/`sw.js`) or via `import.meta.env.BASE_URL` in code — never as absolute `/…`.
+- The Client ID comes from the repository variable `VITE_SPOTIFY_CLIENT_ID` (Settings → Secrets and variables → Actions → Variables).
+- Spotify Redirect URIs: `https://trompedil.github.io/Shufflefy/` (with trailing slash) and `http://127.0.0.1:3000` (without).
 
 ## Commands
 - `npm run dev` — Start Vite dev server on `0.0.0.0:3000`
 - `npm run build` — Production build (`vite build` -> `dist/`)
-- `npm run preview` — Preview production build
+- `npm run preview` — Preview production build (served under `/Shufflefy/`)
 - `npm run lint` — TypeScript typecheck (`tsc --noEmit`)
 
 ## GitHub
@@ -28,13 +34,13 @@ Shufflefy is a **serverless, client-side-only React SPA & PWA** for shuffling Sp
 ## Environment Variables
 Configured in `.env` (or environment) and forwarded in `vite.config.ts`. `.env` is git-ignored and must be created manually after cloning (see README "Setup Instructions"). For local testing the Spotify Redirect URI is `http://127.0.0.1:3000` (Spotify rejects `localhost`):
 - `VITE_SPOTIFY_CLIENT_ID` (or `SPOTIFY_CLIENT_ID`) — **Required.** Spotify Developer App Client ID.
-- `VITE_SPOTIFY_REDIRECT_URI` (or `SPOTIFY_REDIRECT_URI`) — Exposed in `vite.config.ts`, though `src/services/spotifyAuth.ts` currently sets `REDIRECT_URI = window.location.origin`.
+- `VITE_SPOTIFY_REDIRECT_URI` (or `SPOTIFY_REDIRECT_URI`) — Exposed in `vite.config.ts`, but unused: `src/services/spotifyAuth.ts` derives `REDIRECT_URI` from `window.location.origin` + `import.meta.env.BASE_URL` (origin only when the base is `/`).
 
 ## Project Structure
 - `index.html` — Entry HTML, PWA meta tags, and `/sw.js` registration
 - `vite.config.ts` — Vite config (port 3000, `@` path alias to root, env var `define` mappings)
 - `tsconfig.json` — TypeScript config (`ES2022`, `bundler` moduleResolution, `vite/client` types)
-- `public/manifest.json` & `public/sw.js` — PWA manifest and basic cache-first service worker (bump `CACHE_NAME` on releases; old caches are deleted on activate)
+- `public/manifest.json` & `public/sw.js` — PWA manifest and service worker (network-first for page navigations, cache-first for static assets, ignores cross-origin/non-GET requests; bump `CACHE_NAME` when the precached file list changes; old caches are deleted on activate)
 - `public/logo.svg` (favicon + in-app logo), `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png` — own app logo (shuffle arrows), deliberately not the Spotify logo
 - `src/main.tsx` — React root mount
 - `src/index.css` — Tailwind v4 import, `@theme` color variables, custom scrollbar styling
@@ -51,7 +57,7 @@ Configured in `.env` (or environment) and forwarded in `vite.config.ts`. `.env` 
    - Tokens (`access_token`, `refresh_token`, `expires_in`, `expires_at`) and PKCE `verifier` are stored in `localStorage`.
    - `getValidAccessToken()` refreshes tokens automatically with a 60-second expiry buffer and preserves the existing `refresh_token` if Spotify omits a new one.
    - Desktop uses a popup (`window.open`) + `window.postMessage` (`SPOTIFY_AUTH_CODE` / `SPOTIFY_AUTH_ERROR`); mobile browsers and standalone PWAs use full-page redirect (`window.location.assign`).
-   - `REDIRECT_URI` in `src/services/spotifyAuth.ts` currently uses `window.location.origin` (must match the Spotify Developer Dashboard Redirect URI; if packaging as a Capacitor APK, update this to use `VITE_SPOTIFY_REDIRECT_URI` / custom URL scheme).
+   - `REDIRECT_URI` in `src/services/spotifyAuth.ts` is `origin + BASE_URL` (must match the Spotify Developer Dashboard Redirect URI; if packaging as a Capacitor APK, update this to use `VITE_SPOTIFY_REDIRECT_URI` / custom URL scheme).
    - Scopes: `playlist-read-private`, `playlist-read-collaborative`, `playlist-modify-public`, `playlist-modify-private` (the user `email`/`country`/`product` fields were removed from the API in Feb 2026, so `user-read-*` scopes are not requested).
 2. **Spotify Web API (post February 2026 changes):**
    - `/playlists/{id}/tracks` no longer exists — use `/playlists/{id}/items` (GET/PUT/POST/DELETE).

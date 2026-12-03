@@ -328,7 +328,7 @@ export default function App() {
       {/* Header */}
       <header className="p-6 flex items-center justify-between z-20">
         <div className="flex items-center gap-2">
-          <img src="/logo.svg" alt="" className="w-8 h-8" />
+          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" className="w-8 h-8" />
           <h1 className="text-xl font-bold tracking-tight">Shufflefy</h1>
         </div>
         
@@ -386,7 +386,7 @@ export default function App() {
         {!isAuthenticated ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center gap-8">
             <motion.img
-              src="/logo.svg"
+              src={`${import.meta.env.BASE_URL}logo.svg`}
               alt="Shufflefy"
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}

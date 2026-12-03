@@ -19,7 +19,7 @@ To use Shufflefy with your own Spotify account, follow these steps:
 1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
 2. Create a new App.
 3. In the App settings, add your **App URL** to the **Redirect URIs** list.
-   - Example: `https://your-app-name.run.app`
+   - Hosted version: `https://trompedil.github.io/Shufflefy/` (exactly like this, including the trailing slash)
    - *Note: If running locally, use `http://127.0.0.1:3000` and open the app at exactly that address. Spotify no longer accepts `localhost` as a redirect URI.*
 
 ### 2. Environment Variables
@@ -39,6 +39,14 @@ If you want to run the project locally:
 npm install
 npm run dev
 ```
+
+### 4. Deployment (GitHub Pages)
+The app is deployed automatically to **https://trompedil.github.io/Shufflefy/** on every push to `main` by `.github/workflows/deploy.yml`.
+
+- Repository → Settings → Pages → Source: **GitHub Actions**
+- Repository → Settings → Secrets and variables → Actions → **Variables**: `VITE_SPOTIFY_CLIENT_ID`
+- The production build uses the base path `/Shufflefy/` (`vite.config.ts`); `npm run dev` keeps serving from `/`.
+- In Spotify Development Mode, every user except the app owner must be added under **User Management** (max. 5).
 
 ## 📱 Mobile Use (APK)
 
