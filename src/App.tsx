@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
-  Music, 
-  Shuffle, 
+  Shuffle,
   LogOut, 
   Menu, 
   X, 
@@ -329,9 +328,7 @@ export default function App() {
       {/* Header */}
       <header className="p-6 flex items-center justify-between z-20">
         <div className="flex items-center gap-2">
-          <div className="bg-spotify-green p-1.5 rounded-full">
-            <Shuffle className="w-5 h-5 text-black" />
-          </div>
+          <img src="/logo.svg" alt="" className="w-8 h-8" />
           <h1 className="text-xl font-bold tracking-tight">Shufflefy</h1>
         </div>
         
@@ -388,13 +385,13 @@ export default function App() {
       <main className="flex-1 flex flex-col p-6 overflow-hidden">
         {!isAuthenticated ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center gap-8">
-            <motion.div
+            <motion.img
+              src="/logo.svg"
+              alt="Shufflefy"
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
-              className="w-24 h-24 bg-spotify-green rounded-full flex items-center justify-center shadow-[0_0_30px_rgba(29,185,84,0.3)]"
-            >
-              <Music className="w-12 h-12 text-black" />
-            </motion.div>
+              className="w-24 h-24 rounded-[22%] shadow-[0_0_30px_rgba(29,185,84,0.3)]"
+            />
             <div>
               <h2 className="text-3xl font-bold mb-3">Better Shuffling.</h2>
               <p className="text-gray-400 max-w-[280px]">

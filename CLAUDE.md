@@ -34,7 +34,8 @@ Configured in `.env` (or environment) and forwarded in `vite.config.ts`. `.env` 
 - `index.html` — Entry HTML, PWA meta tags, and `/sw.js` registration
 - `vite.config.ts` — Vite config (port 3000, `@` path alias to root, env var `define` mappings)
 - `tsconfig.json` — TypeScript config (`ES2022`, `bundler` moduleResolution, `vite/client` types)
-- `public/manifest.json` & `public/sw.js` — PWA manifest and basic cache-first service worker
+- `public/manifest.json` & `public/sw.js` — PWA manifest and basic cache-first service worker (bump `CACHE_NAME` on releases; old caches are deleted on activate)
+- `public/logo.svg` (favicon + in-app logo), `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png` — own app logo (shuffle arrows), deliberately not the Spotify logo
 - `src/main.tsx` — React root mount
 - `src/index.css` — Tailwind v4 import, `@theme` color variables, custom scrollbar styling
 - `src/types.ts` — TypeScript interfaces (`SpotifyPlaylist`, `SpotifyTrack`, `ShuffleProgress`) and `getTrackCount()` helper
